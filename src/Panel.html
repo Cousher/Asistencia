@@ -81,6 +81,9 @@ tr.neg td{font-weight:600;background:var(--surface-2)}
 tr.neg td:nth-child(-n+2){white-space:nowrap}
 td.leg{font-family:"Barlow Condensed",sans-serif;font-weight:700;font-size:1.05rem;white-space:nowrap}
 .est-P{color:var(--ok);font-weight:600} .est-A{color:var(--no);font-weight:600}
+.alerta{margin:14px 0 4px;padding:12px 14px;border-radius:10px;border:1px solid var(--no);border-left:5px solid var(--no);background:var(--no-bg)}
+.alerta b{display:block;margin-bottom:4px}
+.alerta ul{margin:6px 0 0;padding-left:18px}.alerta li{margin:3px 0}
 .vacio{padding:16px;color:var(--muted);background:var(--surface);border:1px dashed var(--line);border-radius:10px}
 
 .filtros{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0 10px}
@@ -282,10 +285,15 @@ function renderRes(){
     '<div class="h"><b>'+num(d.totHs,1)+'</b><span>HHEE (hs)</span></div>'+
     '<div><b>'+d.dobles.length+'</b><span>Dobles o contradictorios</span></div></div>'+
     '<p class="nota">'+esc(d.titFecha)+'. Los porcentajes se calculan sobre la dotación, incluidos los sin registrar.</p>';
+  if(d.avisos&&d.avisos.length)h+='<div class="alerta" role="alert"><b>Revisar la columna Reporta a del Padrón</b>'+
+    '<span class="nota">Estos nombres no coinciden con un supervisor activo de la pestaña Supervisores.</span><ul>'+
+    d.avisos.map(a=>'<li><b style="display:inline">'+esc(a[0])+'</b>: '+esc(a[1])+'. '+a[2]+(a[2]===1?' persona':' personas')+' ('+esc(a[3])+').</li>').join("")+
+    '</ul></div>';
   h+='<div class="grid2"><div><h2 class="sec">Por área y sub área</h2>'+
     tabla(["Área","Sub área","Dotación","Presentes","Ausentes","Sin reg.","Presentismo","HHEE"],d.filasArea,{neg:d.negritas,tipos:{2:"n",3:"n",4:"n",5:"n",6:"pct",7:"h"}})+
     '</div><div><h2 class="sec">Por supervisor</h2>'+
-    tabla(["Supervisor","Dotación","Presentes","Ausentes","Sin reg.","Presentismo","HHEE"],d.filasSup,{tipos:{1:"n",2:"n",3:"n",4:"n",5:"pct",6:"h"}})+"</div></div>";
+    tabla(["Supervisor","Dotación","Presentes","Ausentes","Sin reg.","Presentismo","HHEE"],d.filasSup,{tipos:{1:"n",2:"n",3:"n",4:"n",5:"pct",6:"h"}})+
+    '<p class="nota">Presentes, ausentes y HHEE: según quién tomó la asistencia. Sin registrar: según Reporta a del padrón.</p></div></div>';
   h+='<h2 class="sec">Ausentes <span>'+d.ausentes.length+"</span></h2>"+
     tabla(["Legajo","Apellido y nombre","Área","Sub área","Tarea","Turno","Observación","Registró"],
       d.ausentes.map(f=>[f[0],f[1],f[2],f[3],f[7],f[4],f[5],f[6]]),{tipos:{0:"leg"}});

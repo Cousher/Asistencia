@@ -108,6 +108,18 @@ function supervisores_() {
     .map(r => ({ nombre: r[0].trim(), pin: r[1].trim(), tambien: r[3].trim() }));
 }
 
+// Todos los nombres de la pestaña Supervisores, activos o no: { clave normalizada: { nombre, activo } }
+function nombresSupervisores_() {
+  const h = SpreadsheetApp.getActive().getSheetByName(H_SUP);
+  const m = new Map();
+  if (!h || h.getLastRow() < 2) return m;
+  h.getRange(2, 1, h.getLastRow() - 1, 3).getDisplayValues().forEach(r => {
+    const n = r[0].trim();
+    if (n && !m.has(normTxt_(n))) m.set(normTxt_(n), { nombre: n, activo: !/^no$/i.test(r[2].trim()) });
+  });
+  return m;
+}
+
 function listarSupervisores() {
   return supervisores_().map(s => s.nombre).sort((a, b) => a.localeCompare(b, 'es'));
 }
@@ -494,7 +506,7 @@ function actualizarResumen_(fechaForzada, turnoForzado) {
 
   const d = calcularResumen_(fecha, turno);
   const t = d.t, totHs = d.totHs, titFecha = d.titFecha, filasArea = d.filasArea, negritas = d.negritas,
-    filasSup = d.filasSup, ausentes = d.ausentes, hhee = d.hhee, filasSin = d.filasSin, dobles = d.dobles;
+    filasSup = d.filasSup, ausentes = d.ausentes, hhee = d.hhee, filasSin = d.filasSin, dobles = d.dobles, avisos = d.avisos;
 
   // Escribir
   h.getRange(2, 1, Math.max(h.getMaxRows() - 1, 1), h.getMaxColumns()).clear();
@@ -503,10 +515,16 @@ function actualizarResumen_(fechaForzada, turnoForzado) {
     ['Dotación', 'Presentes', 'Ausentes', 'Sin registrar', '% presentismo', '% ausentismo', 'HHEE (hs)', 'Dobles registros'],
     [[t.d, t.p, t.a, t.s, t.d ? t.p / t.d : '', t.d ? t.a / t.d : '', totHs, dobles.length]],
     { pct: [5, 6], dec: [7] });
+  if (avisos.length) {
+    const r0 = r;
+    r = bloque_(h, r, '⚠ Revisar Reporta a en el Padrón (' + avisos.length + ')',
+      ['Reporta a', 'Problema', 'Personas', 'Legajos'], avisos, {});
+    h.getRange(r0, 1).setFontColor('#B42318');
+  }
   r = bloque_(h, r, 'Por área y sub área',
     ['Área', 'Sub área', 'Dotación', 'Presentes', 'Ausentes', 'Sin registrar', '% presentismo', 'HHEE (hs)'],
     filasArea, { pct: [7], dec: [8], negritas: negritas });
-  r = bloque_(h, r, 'Por supervisor',
+  r = bloque_(h, r, 'Por supervisor (presentes y ausentes según quién registró; sin registrar según Reporta a)',
     ['Supervisor', 'Dotación', 'Presentes', 'Ausentes', 'Sin registrar', '% presentismo', 'HHEE (hs)'],
     filasSup, { pct: [6], dec: [7] });
   r = bloque_(h, r, 'Ausentes (' + ausentes.length + ')',
@@ -527,6 +545,9 @@ function actualizarResumen_(fechaForzada, turnoForzado) {
 function calcularResumen_(fecha, turno) {
   const pad = padron_();
   const pmap = new Map(pad.map(p => [p[0], p]));
+  const sups = nombresSupervisores_();
+  // Nombre tal como figura en Supervisores, para que "Ralle" del padrón y "RALLE" del registro sean la misma fila
+  const canon = n => { const x = sups.get(normTxt_(n)); return x ? x.nombre : String(n || '').trim(); };
   const regs = registrosDe_(fecha).filter(r => turno === 'Ambos' || r.turno === turno);
 
   // Un colaborador cuenta una sola vez aunque lo hayan registrado dos supervisores
@@ -545,7 +566,9 @@ function calcularResumen_(fecha, turno) {
     lista.forEach(r => { porTurno[r.turno] = Math.max(porTurno[r.turno] || 0, r.e === 'P' ? (r.h || 0) : 0); });
     const turnos = Object.keys(porTurno).sort();
     const hs = turnos.reduce((s, k) => s + porTurno[k], 0);
-    const rep = p ? (p[5] || SIN_SUP) : FUERA;
+    // Supervisor que tomó la asistencia; si fueron dos, el que lo marcó presente (o el primero)
+    const quien = (presente ? lista.find(r => r.e === 'P') : lista[0]).sup;
+    const rep = quien ? canon(quien) : (p && p[5] ? canon(p[5]) : SIN_SUP);
     unidades.push({ area: area, sub: sub, rep: rep, e: presente ? 'P' : 'A', h: presente ? hs : 0 });
     if (!presente) ausentes.push([num_(leg), nom, area, sub, turnos.join(' y '), unir_(lista.map(r => r.o)), unir_(lista.map(r => r.sup)), tarea]);
     // Deduplica HHEE por colaborador y turno para que la tabla coincida con el total de horas extra
@@ -569,9 +592,10 @@ function calcularResumen_(fecha, turno) {
   });
 
   const sinReg = pad.filter(p => !porLeg.has(p[0]) && (turno === 'Ambos' || !p[4] || p[4] === turno));
-  sinReg.forEach(p => unidades.push({ area: p[2] || 'Sin área', sub: p[3], rep: p[5] || SIN_SUP, e: 'S', h: 0 }));
+  sinReg.forEach(p => unidades.push({ area: p[2] || 'Sin área', sub: p[3], rep: p[5] ? canon(p[5]) : SIN_SUP, e: 'S', h: 0 }));
 
-  // Por supervisor (columna Reporta a del padrón)
+  // Por supervisor: presentes, ausentes y HHEE según quién los registró;
+  // los sin registrar, según la columna Reporta a del padrón
   const porSup = new Map();
   unidades.forEach(u => { if (!porSup.has(u.rep)) porSup.set(u.rep, []); porSup.get(u.rep).push(u); });
   const filasSup = ordenar_(Array.from(porSup.keys())).map(k => [k].concat(filaConteo_(cuenta_(porSup.get(k)))));
@@ -600,12 +624,26 @@ function calcularResumen_(fecha, turno) {
   ausentes.sort(porAreaNombre); hhee.sort(porAreaNombre); dobles.sort(porAreaNombre);
   const filasSin = sinReg.map(p => [num_(p[0]), p[1], p[2] || 'Sin área', p[3], p[4], p[5], p[6]]).sort(porAreaNombre);
 
+  // Avisos: nombres de Reporta a que no están en Supervisores o que están desactivados
+  const malos = new Map();
+  pad.forEach(p => {
+    if (!p[5]) return;
+    const x = sups.get(normTxt_(p[5]));
+    if (x && x.activo) return;
+    const k = normTxt_(p[5]);
+    if (!malos.has(k)) malos.set(k, { nombre: p[5], motivo: x ? 'Está en Supervisores con Activo = NO' : 'No está en la pestaña Supervisores', legs: [] });
+    malos.get(k).legs.push(p[0] + ' ' + p[1]);
+  });
+  const avisos = Array.from(malos.values())
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+    .map(m => [m.nombre, m.motivo, m.legs.length, m.legs.join(' / ')]);
+
   const t = cuenta_(unidades);
   const totHs = hhee.length ? unidades.reduce((s, u) => s + u.h, 0) : 0;
   const titFecha = fechaTxt_(fecha) + (turno === 'Ambos' ? ', ambos turnos' : ', turno ' + turno);
 
   return { titFecha: titFecha, t: t, totHs: totHs, dobles: dobles, filasArea: filasArea, negritas: negritas,
-    filasSup: filasSup, ausentes: ausentes, hhee: hhee, filasSin: filasSin };
+    filasSup: filasSup, ausentes: ausentes, hhee: hhee, filasSin: filasSin, avisos: avisos };
 }
 
 function cuenta_(us) {
@@ -727,10 +765,15 @@ function enviarReporte_(opts) {
     '<p style="margin:0 0 20px;font-size:13px;color:#5A6873">Dotación ' + t.d + '. Presentismo ' + pct(t.d ? t.p / t.d : '') +
     ', ausentismo ' + pct(t.d ? t.a / t.d : '') + (d.dobles.length ? '. Dobles registros: ' + d.dobles.length : '') + '.</p>';
 
+  if (d.avisos.length) {
+    html += '<p style="margin:0 0 8px;padding:10px 12px;background:#FDECEA;border-left:4px solid #B42318;font-size:13px">' +
+      '<b>Revisar Reporta a en el Padrón.</b> Hay nombres que no coinciden con un supervisor activo.</p>';
+    html += tablaHtml_('Reporta a para revisar (' + d.avisos.length + ')', ['Reporta a', 'Problema', 'Personas', 'Legajos'], d.avisos);
+  }
   html += tablaHtml_('Por área y sub área',
     ['Área', 'Sub área', 'Dotación', 'Presentes', 'Ausentes', 'Sin registrar', '% presentismo', 'HHEE'],
     d.filasArea.map(f => [f[0], f[1], f[2], f[3], f[4], f[5], pct(f[6]), hs(f[7])]), d.negritas);
-  html += tablaHtml_('Por supervisor',
+  html += tablaHtml_('Por supervisor (presentes y ausentes según quién registró; sin registrar según Reporta a)',
     ['Supervisor', 'Dotación', 'Presentes', 'Ausentes', 'Sin registrar', '% presentismo', 'HHEE'],
     d.filasSup.map(f => [f[0], f[1], f[2], f[3], f[4], pct(f[5]), hs(f[6])]));
   html += tablaHtml_('Ausentes (' + d.ausentes.length + ')',
